@@ -98,6 +98,35 @@ services:
     networks:
       - ai-project
 
+  triton:
+    image: nvcr.io/nvidia/tritonserver:26.09-py3
+    profiles: [serving]
+    command:
+      - tritonserver
+      - --model-repository=/models
+      - --strict-readiness=true
+      - --exit-on-error=true
+      - --allow-gpu-metrics=false
+    volumes:
+      - type: bind
+        source: ./model_repository
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:8002:8002"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:8000/v2/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    networks:
+      - ai-project
+
   training:
     build:
       context: .

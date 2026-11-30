@@ -115,14 +115,23 @@ opset 17). ONNX проверен через `onnx.checker`; CPU ONNX Runtime п�
 
 ## 5. Настроить Triton и Docker Compose
 
-- [ ] Использовать уже скачанный фиксированный образ Triton `26.09-py3`.
-- [ ] Настроить ONNX Runtime backend, явные FP32-вход/выход и `max_batch_size > 1`.
-- [ ] Включить `dynamic_batching` и CPU instance group (`KIND_CPU`).
-- [ ] Начальная конфигурация: max batch 64, queue delay 500 мкс, один экземпляр;
+- [x] Использовать уже скачанный фиксированный образ Triton `26.09-py3`.
+- [x] Настроить ONNX Runtime backend, явные FP32-вход/выход и `max_batch_size > 1`.
+- [x] Включить `dynamic_batching` и CPU instance group (`KIND_CPU`).
+- [x] Начальная конфигурация: max batch 64, queue delay 500 мкс, один экземпляр;
   проверить применимость и объяснить выбор в README.
-- [ ] Монтировать model repository read-only.
-- [ ] Открыть порты 8000 (HTTP), 8001 (gRPC), 8002 (метрики).
-- [ ] Добавить healthcheck `/v2/health/ready`, общую Compose-сеть и запуск без GPU.
+- [x] Монтировать model repository read-only.
+- [x] Открыть порты 8000 (HTTP), 8001 (gRPC), 8002 (метрики).
+- [x] Добавить healthcheck `/v2/health/ready`, общую Compose-сеть и запуск без GPU.
+
+Сервис `triton` добавлен в профиль `serving`. Проверен реальный запуск уже
+скачанного образа: контейнер healthy, `cifar_cnn` версии `1` READY. Через HTTP
+model config подтверждены CPU, один экземпляр, batch 64 и queue delay 500 мкс.
+Inference с хоста для batch 1, 8, 64 совпал с PyTorch (max abs error `1.91e-6`).
+Проверены TCP-доступность gRPC 8001, HTTP 200 и inference-счётчики на metrics 8002;
+через Docker inspect подтверждены read-only mount и отсутствие GPU DeviceRequests.
+Host-порты привязаны к 127.0.0.1; внутренняя Compose-сеть остаётся общей.
+Текущие volumes и образы сохранены. Обёртка и полный HTTP-test ещё не реализованы.
 
 Критерий готовности: Triton healthy, конкретная модель и версия готовы,
 доступны HTTP/gRPC/metrics порты.

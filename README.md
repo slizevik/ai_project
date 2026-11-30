@@ -260,4 +260,45 @@ FP32, вход `[3, 32, 32]`, выход `[10]`, max batch 64, dynamic batching 
 В `export_metadata.json` записываются SHA-256 checkpoint и ONNX, версии библиотек,
 результаты сравнения и Git-коммит/состояние рабочего дерева при экспорте.
 Исторический training-коммит `unknown` сохраняется как есть. Экспорт не запускает
-Triton; его Compose-сервис добавляется следующим шагом.
+Triton; сервер запускается отдельно, как описано ниже.
+
+### Запуск Triton на CPU
+
+После экспорта запустите сервер из уже скачанного образа:
+
+```bash
+docker compose up -d --wait --wait-timeout 120 triton
+docker compose ps triton
+```
+
+Сервис находится в профиле `serving`; явное указание `triton` в команде запускает
+его без изменения сценариев ДЗ №2–3. Используется фиксированный образ
+`nvcr.io/nvidia/tritonserver:26.09-py3`, GPU-устройства не запрашиваются.
+Папка `model_repository` монтируется в `/models` только для чтения; если её нет,
+сначала выполните экспорт. Хранилище и MLflow не нужны самому Triton после экспорта.
+
+Healthcheck проверяет `/v2/health/ready`. Порты опубликованы на loopback хоста:
+HTTP — `localhost:8000`, gRPC — `localhost:8001`, метрики — `localhost:8002`.
+Внутри общей Compose-сети HTTP-адрес сервера — `http://triton:8000`.
+
+```bash
+curl -f http://localhost:8000/v2/health/ready
+curl -f http://localhost:8000/v2/models/cifar_cnn/versions/1/ready
+curl -f http://localhost:8000/v2/models/cifar_cnn/config
+curl -f http://localhost:8002/metrics
+```
+
+В PowerShell при необходимости используйте `curl.exe` вместо `curl`.
+Ready-эндпоинты возвращают HTTP 200 без тела. Реальная проверка подтвердила:
+`cifar_cnn`, версия `1`, имеет статус READY; ONNX Runtime использует один
+CPU-экземпляр, max batch 64 и queue delay 500 мкс. Inference через HTTP для batch
+1, 8 и 64 совпал с PyTorch в допусках экспорта (максимальная абсолютная ошибка
+`1.91e-6`); порт gRPC принимает TCP-соединения, metrics возвращает HTTP 200
+со счётчиками inference. Это проверка Triton, а не полный test через будущую обёртку.
+
+Для диагностики и остановки только сервера:
+
+```bash
+docker compose logs --tail=100 triton
+docker compose stop triton
+```
