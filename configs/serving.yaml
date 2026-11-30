@@ -22,6 +22,7 @@ cache:
 
 export:
   model_repository: model_repository
+  config_template: configs/triton/config.pbtxt.template
   device: cpu
   onnx_opset: 17
   dynamic_batch: true

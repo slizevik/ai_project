@@ -88,17 +88,27 @@ Ruff, форматирование, mypy и все pre-commit hooks прошли
 
 ## 4. Экспортировать модель в ONNX
 
-- [ ] Добавить отдельный CLI `ai_project/export_model.py`.
-- [ ] Загрузить веса выбранной CNN на CPU и включить `eval()`.
-- [ ] Экспортировать ONNX с динамической размерностью batch, входом `input`
+- [x] Добавить отдельный CLI `ai_project/export_model.py`.
+- [x] Загрузить веса выбранной CNN на CPU и включить `eval()`.
+- [x] Экспортировать ONNX с динамической размерностью batch, входом `input`
   и выходом `logits`.
-- [ ] Адаптировать экспорт к установленному PyTorch 2.7; не обновлять его до 2.9
+- [x] Адаптировать экспорт к установленному PyTorch 2.7; не обновлять его до 2.9
   только ради примера из задания.
-- [ ] Проверить ONNX и сравнить логиты PyTorch/ONNX Runtime для нескольких
+- [x] Проверить ONNX и сравнить логиты PyTorch/ONNX Runtime для нескольких
   batch size, включая 1 и значение больше 1.
-- [ ] Скриптом собрать `model_repository/cifar_cnn/config.pbtxt` и
+- [x] Скриптом собрать `model_repository/cifar_cnn/config.pbtxt` и
   `model_repository/cifar_cnn/1/model.onnx`.
-- [ ] Коммитить шаблон `config.pbtxt` или его генератор, но не generated repository.
+- [x] Коммитить шаблон `config.pbtxt` или его генератор, но не generated repository.
+
+Экспорт выбранного checkpoint из RustFS выполнен через PyTorch 2.7 (`dynamo=False`,
+opset 17). ONNX проверен через `onnx.checker`; CPU ONNX Runtime подтвердил batch
+1, 2, 8, 64. Максимальная абсолютная разница логитов — `1.9073486328125e-6`
+при `rtol=1e-4`, `atol=1e-5`. Шаблон: `configs/triton/config.pbtxt.template`.
+В ignored repository дополнительно сохраняется `export_metadata.json` с хешами,
+версиями библиотек, исходным training SHA (unknown) и provenance экспортирующего кода.
+Добавлены тесты динамического batch и сохранности прежнего ONNX при провале сравнения.
+Всего 10 тестов загрузчика/экспорта проходят. Проверка Triton остаётся в этапе 5,
+полного HTTP-test — в этапе 8.
 
 Критерий готовности: экспорт проходит, динамический batch работает, логиты
 совпадают в обоснованном численном допуске.
