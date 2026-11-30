@@ -194,7 +194,9 @@ Baseline `linear-seed42` обучался на 10 000 train-изображени
 make infra-down
 ```
 
-## Serving: подготовка артефактов
+## Serving
+
+### Подготовка артефактов
 
 Настройки ДЗ №4 находятся в `configs/serving.yaml`. После `make setup` и запуска
 RustFS командой `make s3-up` скачайте выбранную модель и метаданные её датасета:
@@ -302,3 +304,69 @@ CPU-экземпляр, max batch 64 и queue delay 500 мкс. Inference чер
 docker compose logs --tail=100 triton
 docker compose stop triton
 ```
+
+### HTTP-обёртка FastAPI
+
+После экспорта модели соберите и запустите обёртку. Compose автоматически
+поднимает Triton и RustFS; API стартует после готовности зависимостей:
+
+```bash
+docker compose build api
+docker compose up -d --wait --wait-timeout 180 api
+curl -f http://localhost:8080/health
+```
+
+Интерфейс API доступен на `http://localhost:8080/docs`. Пример запроса с PNG
+из локального результата ДЗ №2 (можно заменить путь любым PNG/JPEG):
+
+```bash
+curl -f -F "file=@data/interim/images/test_00000.png" http://localhost:8080/predict
+```
+
+В PowerShell используйте `curl.exe`. Ответ содержит `class_id`, `class_name`,
+массив из 10 `probabilities`, `model_name` и `model_version`.
+Предобработка выполняет RGB → 32×32 → float32 / 255 → CHW → нормализация;
+картинки 32×32 не ресайзятся. Mean/std читаются из `stats.json` версии данных,
+указанной в метриках выбранного запуска, а имена классов — из аннотаций.
+Softmax применяется к логитам Triton в обёртке.
+
+Асинхронный клиент Triton создаётся один раз при старте и переиспользуется
+в одном event loop; декодирование изображений выполняется в пуле потоков.
+`GET /health` проверяет сервер и выбранную версию модели, при их недоступности
+возвращает 503. Пустой/некорректный файл даёт 400, неподдерживаемый формат — 415,
+отсутствующее поле `file` — 422, превышение лимита — 413. По умолчанию лимиты
+составляют 10 МиБ на файл и 16 миллионов пикселей; они задаются в serving YAML.
+
+Для проверки некорректного входа можно отправить README как файл:
+
+```bash
+curl -i -F "file=@README.md" http://localhost:8080/predict
+```
+
+Конфиг: `configs/serving.yaml`. Необязательные environment overrides:
+`TRITON_HTTP_URL`, `TRITON_MODEL_NAME`, `TRITON_MODEL_VERSION`, `SERVING_STATS_PATH`.
+В Compose `SERVING_PORT` задаёт host-порт API, контейнер слушает 8080.
+`SERVING_STATS_PATH` должен указывать на доступный внутри контейнера файл;
+например, файл в read-only mount `configs/`. При переопределении статистик
+владелец конфигурации отвечает за их соответствие выбранной версии данных.
+После изменения environment контейнер нужно пересоздать через Compose.
+
+API устанавливает окружение через uv из lock-файла в `Dockerfile.serving`.
+Для скачанных артефактов используется отдельный именованный volume `serving-cache`.
+Конфиги смонтированы только для чтения; credentials передаются environment.
+`.dockerignore` исключает из build context датасет, `.env`, модель и сторонние
+локальные папки. Первый build скачивает зависимости; следующие используют
+слой зависимостей и кэш uv.
+
+Остановить только serving-сервисы, сохранив volumes:
+
+```bash
+docker compose stop api triton
+```
+
+Проверка работающего контейнера подтвердила HTTP 200 для PNG/JPEG и десяти
+параллельных запросов. Вероятности совпали с PyTorch (max abs error менее `7.3e-8`);
+для исходного test PNG нормализованный тензор побитово совпал с Dataset обучения.
+Пустой/некорректный файл дал 400, а при временной остановке Triton `/health` и
+`/predict` вернули 503 и восстановились после запуска сервера. Это smoke-проверка;
+проверка всех 10 000 test-изображений и нагрузочные измерения выполняются отдельно.

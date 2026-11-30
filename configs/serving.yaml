@@ -1,5 +1,5 @@
 # Paths are relative to the repository root, including inside /app in containers.
-# This file defines the serving contract; consumers are implemented in later steps.
+# Shared configuration for artifact loading, ONNX export and the HTTP API.
 # Credentials and S3 endpoint remain in environment variables, never in this file.
 schema_version: 1
 
@@ -58,6 +58,8 @@ api:
   port: 8080
   url: http://localhost:8080
   triton_timeout_seconds: 30
+  max_upload_bytes: 10485760
+  max_image_pixels: 16000000
   # Resolve these files under the dataset prefix obtained from source metrics.
   stats_file: stats.json
   classes_file: annotations/train.json

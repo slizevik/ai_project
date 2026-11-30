@@ -1,0 +1,13 @@
+# Send only build inputs; exclude datasets, credentials and unrelated local projects.
+**
+!Dockerfile
+!Dockerfile.serving
+!pyproject.toml
+!uv.lock
+!README.md
+!ai_project/
+!ai_project/**
+!configs/
+!configs/**
+**/__pycache__/**
+**/*.pyc
