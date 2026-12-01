@@ -497,5 +497,68 @@ docker stop ai-project-verify-wrong-stats
 docker rm ai-project-verify-wrong-stats
 ```
 
-Нагрузочные замеры для 1, 2, 5 и 10 workers выполняются отдельным следующим этапом;
-время этого функционального прогона не является результатом нагрузочного теста.
+Время функционального прогона не является результатом нагрузочного теста.
+
+### Нагрузочный тест обёртки
+
+После запуска serving выполните с хоста:
+
+```bash
+uv run --locked python -m ai_project.load_test configs/serving.yaml \
+  --workers 1,2,5,10 --requests 1000 --warmup 50 --seed 42
+```
+
+Параметры также задаются в секции `load_test` YAML. Для каждого числа workers
+выполняется отдельный прогрев и измерение; режимы не пересекаются. Worker — одна
+корутина, которая отправляет следующий запрос после завершения предыдущего.
+Случайная последовательность test PNG одинакова для всех режимов, seed фиксирован;
+файлы проверены по SHA-256 и прочитаны в память до начала таймеров.
+
+Отчёт [reports/load_test.md](reports/load_test.md) генерируется скриптом, включая
+таблицу и выводы. [CSV](reports/load_test_raw.csv) содержит каждый запрос, его фазу,
+worker, файл, SHA-256, HTTP-статус, длительность и ошибку.
+[JSON](reports/load_test.json) сохраняет агрегаты, условия и разности счётчиков
+Triton. В статистику не входит прогрев; RPS учитывает только успешные ответы и
+полное время измеряемой фазы. Среднее/медиана/p90/p95 считаются по успешным
+измеряемым запросам, ошибки сохраняются отдельно. Невалидный ответ модели также
+считается ошибкой; если ошибки были или фаза неполна, команда возвращает код 1.
+
+Фактические замеры этой работы выполнялись Linux-клиентом в общей Compose-сети;
+Windows-хост и Docker Desktop делили ресурсы между клиентом и сервисами.
+Запуск с Windows-хоста через опубликованный порт — другая сетевая трасса, поэтому
+его задержки могут отличаться. Чтобы повторить размещение клиента, сначала
+сохраните параметры хоста (Unix shell):
+
+```bash
+uv run --locked python - <<'PY'
+import json
+from pathlib import Path
+from ai_project.load_test import machine_context
+path = Path("data/external/serving/load_test_host.json")
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(json.dumps(machine_context(), ensure_ascii=False), encoding="utf-8")
+PY
+docker compose run --rm --no-deps --entrypoint python \
+  -v "$(pwd)/ai_project:/app/ai_project:ro" \
+  -v "$(pwd)/reports:/app/reports" \
+  -v "$(pwd)/data/interim:/app/data/interim:ro" \
+  -v "$(pwd)/data/external/serving/load_test_host.json:/app/load_test_host.json:ro" \
+  api -m ai_project.load_test configs/serving.yaml \
+  --workers 1,2,5,10 --requests 1000 --warmup 50 --seed 42 \
+  --api-url http://api:8080 --triton-url http://triton:8000 \
+  --host-context /app/load_test_host.json \
+  --placement "Linux client and services in one Compose network on the same host."
+```
+
+Этот запуск переиспользует готовый образ API; код клиента монтируется read-only,
+пересборка образа не требуется. Генерируемые отчёты записываются в папку `reports`
+репозитория. Все запросы предсказания проходят через обёртку; прямые запросы к
+Triton используются только для чтения версии, конфигурации и счётчиков.
+
+Сохранённый прогон 01.12.2026 обработал 4 000 измеряемых и 200 прогревочных запросов
+без ошибок. RPS для 1/2/5/10 workers: **72.23 / 98.50 / 132.08 / 159.59**;
+p95: **23.80 / 33.38 / 62.52 / 106.06 мс**. В проверенном диапазоне RPS продолжал
+расти, поэтому точка насыщения не подтверждена; рост конкурентности увеличивал
+также задержку. Полные средние, медианы, p90, условия и пять предложений выводов —
+в [отчёте](reports/load_test.md). CSV независимо пересчитан: все агрегаты совпали
+с JSON, а счётчики Triton подтвердили ровно 1 000 inference на измеряемую фазу.
