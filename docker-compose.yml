@@ -142,7 +142,7 @@ services:
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
     environment:
-      SERVING_CONFIG: configs/serving.yaml
+      SERVING_CONFIG: ${SERVING_CONFIG:-configs/serving.yaml}
       API_PORT: "8080"
       TRITON_HTTP_URL: ${TRITON_HTTP_URL:-http://triton:8000}
       TRITON_MODEL_NAME: ${TRITON_MODEL_NAME:-}

@@ -46,7 +46,7 @@ ccds
 ├── notebooks/        <- Jupyter notebooks
 ├── references/       <- Справочные материалы
 ├── reports/          <- Эталон test, HTTP-проверка и нагрузочные замеры
-├── Makefile          <- Установка, проверки, данные и эксперименты
+├── Makefile          <- Установка, данные, эксперименты и serving
 ├── pyproject.toml    <- Зависимости и настройки Ruff/mypy
 └── uv.lock           <- Зафиксированное окружение
 ```
@@ -233,6 +233,39 @@ flowchart LR
 и порядок сдачи через PR. После восстановления выбранного запуска повторное
 обучение для serving не требуется. PostgreSQL и MLflow используются обучением;
 для экспорта и serving нужны RustFS, затем Triton и API.
+
+После подготовки окружения и восстановления S3-артефактов основной сценарий:
+
+```bash
+make export
+make serve-up
+make verify
+make load-test
+make serve-down
+```
+
+| Цель | Действие |
+|---|---|
+| `export` | Скачать выбранную модель, проверить экспорт и собрать model repository |
+| `serve-up` | Собрать API и дождаться готовности API, Triton и RustFS |
+| `verify` | Проверить все test-изображения через HTTP-обёртку |
+| `load-test` | Выполнить режимы 1/2/5/10 workers и обновить отчёты |
+| `serve-down` | Остановить все контейнеры этого Compose-проекта, сохранив volumes |
+
+По умолчанию используется `configs/serving.yaml`. Путь можно изменить через
+`SERVING_CONFIG`; Make передаёт его и CLI, и контейнеру API. Для контейнера файл
+должен находиться в смонтированной папке `configs/`. Директория model repository
+и имя модели должны соответствовать настройкам Triton в Compose.
+Дополнительные CLI-аргументы задаются через `VERIFY_ARGS` и `LOAD_TEST_ARGS`:
+
+```bash
+make verify VERIFY_ARGS="--api-url http://localhost:8080 --workers 1"
+make load-test LOAD_TEST_ARGS="--workers 1,2,5,10 --requests 1000 --warmup 50"
+```
+
+Для подготовки передачи данных проверяющему достаточно запустить только RustFS.
+Порядок создания архива, контрольной суммы и публикации в GitHub Releases описан
+в [инструкции передачи артефактов](docs/HW4_RUNBOOK.md#передача-архива-проверяющему).
 
 ### Подготовка артефактов
 

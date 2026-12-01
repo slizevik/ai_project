@@ -73,6 +73,7 @@ processed/cifar10/v1/
 
 ```bash
 set -e
+docker compose up -d --wait --wait-timeout 120 rustfs
 mkdir -p data/hw4-backup
 docker compose run --rm --no-deps --entrypoint aws \
   -v "$(pwd)/data/hw4-backup:/backup" s3-init \
@@ -80,7 +81,9 @@ docker compose run --rm --no-deps --entrypoint aws \
   --exclude "*" \
   --include "models/cifar10-simple-cnn/cnn-lr0.003-bs64-seed42/*" \
   --include "processed/cifar10/v1/*"
-tar -czf data/hw4-artifacts.tar.gz -C data/hw4-backup models processed
+tar -czf data/hw4-artifacts.tar.gz -C data/hw4-backup \
+  models/cifar10-simple-cnn/cnn-lr0.003-bs64-seed42 processed/cifar10/v1
+docker compose stop rustfs
 ```
 
 Проверьте успешный код завершения `s3 sync` до создания архива. Архив содержит
@@ -88,6 +91,85 @@ tar -czf data/hw4-artifacts.tar.gz -C data/hw4-backup models processed
 или разместите во внешнем хранилище. В текущем репозитории публичная ссылка на
 этот архив ещё не задана: передача точных S3-артефактов остаётся условием сдачи.
 Команды приведены для bucket из конфигурации по умолчанию.
+
+### Передача архива проверяющему
+
+Если ноутбук перегрелся, создание архива выполняется позже. Для чтения артефактов
+достаточно RustFS; Triton, API, MLflow и обучение в этой процедуре не запускаются.
+В PowerShell из корня проекта можно выполнить следующий блок после запуска Docker Desktop:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+docker compose up -d --wait --wait-timeout 120 rustfs
+if ($LASTEXITCODE -ne 0) { throw 'RustFS startup failed' }
+try {
+    New-Item -ItemType Directory -Force data/hw4-backup | Out-Null
+    $backupPath = (Resolve-Path data/hw4-backup).Path
+    docker compose run --rm --no-deps --entrypoint aws -v "${backupPath}:/backup" s3-init --endpoint-url http://rustfs:9000 s3 sync s3://ai-project /backup --exclude '*' --include 'models/cifar10-simple-cnn/cnn-lr0.003-bs64-seed42/*' --include 'processed/cifar10/v1/*'
+    if ($LASTEXITCODE -ne 0) { throw 'S3 backup failed' }
+    tar.exe -czf data/hw4-artifacts.tar.gz -C data/hw4-backup models/cifar10-simple-cnn/cnn-lr0.003-bs64-seed42 processed/cifar10/v1
+    if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed' }
+    $archiveHash = (Get-FileHash data/hw4-artifacts.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$archiveHash  hw4-artifacts.tar.gz" | Set-Content -Encoding ascii data/hw4-artifacts.sha256
+    Get-Item data/hw4-artifacts.tar.gz, data/hw4-artifacts.sha256 | Select-Object Name, Length
+} finally {
+    docker compose stop rustfs
+}
+```
+
+Контрольную сумму готового архива в Unix можно получить командой:
+
+```bash
+uv run --locked python - <<'PY'
+import hashlib
+from pathlib import Path
+archive = Path("data/hw4-artifacts.tar.gz")
+digest = hashlib.sha256()
+with archive.open("rb") as stream:
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+Path("data/hw4-artifacts.sha256").write_text(
+    f"{digest.hexdigest()}  {archive.name}\n", encoding="ascii"
+)
+PY
+```
+
+Передайте два файла: `hw4-artifacts.tar.gz` и `hw4-artifacts.sha256`.
+Архив включает только выбранный run и processed-версию; credentials берутся
+проверяющим из собственного `.env`. Оба файла находятся в игнорируемой папке `data/`.
+
+Разместить их рядом с репозиторием можно как вложения GitHub Release:
+
+1. После слияния HW4 через PR откройте репозиторий → **Releases → Draft a new release**.
+2. Создайте tag, например `hw4-v1`, на `main`, содержащем влитый PR.
+3. Прикрепите оба файла в поле вложений, затем нажмите **Publish release**.
+4. Отправьте проверяющему ссылки на репозиторий, влитый PR и опубликованный release.
+   После публикации добавьте действительную ссылку на артефакты в README через PR.
+
+GitHub поддерживает вложения release размером менее 2 GiB каждое;
+см. [порядок публикации](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+и [ограничения assets](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+Проверьте доступ проверяющего к release. Если архив больше этого ограничения,
+разместите его во внешнем хранилище и передайте ссылку на скачивание вместе с SHA-256.
+Встроенный GitHub `Source code.zip` содержит исходники; данные находятся в отдельно
+прикреплённом `hw4-artifacts.tar.gz`.
+
+Перед восстановлением проверяющий может сверить скачанную копию (из корня проекта):
+
+```bash
+uv run --locked python - <<'PY'
+import hashlib
+from pathlib import Path
+expected = Path("data/hw4-artifacts.sha256").read_text(encoding="ascii").split()[0]
+digest = hashlib.sha256()
+with Path("data/hw4-artifacts.tar.gz").open("rb") as stream:
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+if digest.hexdigest() != expected:
+    raise SystemExit("Artifact archive SHA-256 mismatch")
+print("Archive SHA-256: PASS")
+PY
+```
 
 ### Восстановление на пустом S3
 
@@ -124,9 +206,8 @@ processed-версия уже содержит изображения и анн�
 Сначала экспортируйте модель, затем запустите API с зависимостями:
 
 ```bash
-uv run --locked python -m ai_project.export_model configs/serving.yaml
-docker compose build api
-docker compose up -d --wait --wait-timeout 180 api
+make export
+make serve-up
 docker compose ps api triton rustfs
 curl -f http://localhost:8080/health
 ```
@@ -139,9 +220,8 @@ API стартует после готовности RustFS, завершени�
 Полный test и нагрузка:
 
 ```bash
-uv run --locked python -m ai_project.verify_service configs/serving.yaml
-uv run --locked python -m ai_project.load_test configs/serving.yaml \
-  --workers 1,2,5,10 --requests 1000 --warmup 50 --seed 42
+make verify
+make load-test LOAD_TEST_ARGS="--workers 1,2,5,10 --requests 1000 --warmup 50 --seed 42"
 make check
 uv run --locked python -m unittest discover -s tests -v
 ```
@@ -207,19 +287,22 @@ curl -f http://localhost:8002/metrics
 После проверки остановите serving, сохранив данные:
 
 ```bash
-docker compose stop api triton
+make serve-down
 ```
 
-Для остановки всего Compose-проекта применяется `docker compose down`;
-именованные volumes при этом сохраняются. Новую приёмку с пустыми volumes
+`make serve-down` останавливает все сервисы текущего Compose-проекта, включая
+RustFS, PostgreSQL и MLflow, сохраняя containers, networks и именованные volumes.
+Чтобы остановить только API и Triton, используйте `docker compose stop api triton`.
+Новую приёмку с пустыми volumes
 нужно выполнять в отдельном тестовом окружении, учитывая занятые host-порты.
 
 ## Что ещё требуется перед сдачей
 
-Документированные команды CLI работают в текущей реализации. Следующий шаг —
-добавить предусмотренные заданием цели Makefile `export`, `serve-up`, `verify`,
-`load-test`, `serve-down`; сейчас они ещё не определены. Затем нужно выполнить
-полный сценарий с чистого окружения и предоставленной копией S3-артефактов.
+Цели Makefile `export`, `serve-up`, `verify`, `load-test`, `serve-down` добавлены;
+их команды проверены через GNU Make dry-run без запуска сервисов.
+Путь к конфигу задаётся `SERVING_CONFIG`, дополнительные параметры —
+`VERIFY_ARGS` и `LOAD_TEST_ARGS`; прежний `CONFIG` экспериментов ДЗ №3 сохранён.
+Нужно выполнить полный сценарий с чистого окружения и предоставленной копией S3-артефактов.
 Ранее выполненные интеграционные проверки не заменяют эту отдельную приёмку.
 
 Изменения продолжаются в `codex/hw4-triton`. После успешных проверок создаётся
