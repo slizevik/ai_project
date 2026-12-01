@@ -14,6 +14,8 @@ make check
 
 `make setup` устанавливает зафиксированные в `uv.lock` пакеты и включает Git-хуки.
 `make check` проверяет стиль и типы и не изменяет файлы.
+Файл `.env` создаётся из `.env.example` один раз; при продолжении работы
+сохраните существующие настройки S3 и пароль PostgreSQL.
 
 Доступны также команды напрямую:
 
@@ -34,19 +36,20 @@ ccds
 ## Структура проекта
 
 ```text
-├── ai_project/       <- Исходный код и скрипт для отладки проверок
+├── ai_project/       <- Pipeline, обучение, экспорт, HTTP API и проверки
+├── configs/          <- YAML экспериментов/serving и шаблон Triton
 ├── data/             <- Данные: raw, interim, processed и external
-├── docs/             <- Документация
+├── docs/             <- Документация и инструкция запуска HW4
+├── docker-compose.yml <- RustFS, PostgreSQL, MLflow, Triton и API
+├── Dockerfile.serving <- Зафиксированное окружение HTTP-обёртки
 ├── models/           <- Обученные модели
 ├── notebooks/        <- Jupyter notebooks
 ├── references/       <- Справочные материалы
-├── reports/          <- Отчёты и графики
-├── Makefile          <- Команды setup и check
+├── reports/          <- Эталон test, HTTP-проверка и нагрузочные замеры
+├── Makefile          <- Установка, проверки, данные и эксперименты
 ├── pyproject.toml    <- Зависимости и настройки Ruff/mypy
 └── uv.lock           <- Зафиксированное окружение
 ```
-## Проверка
-
 ## Данные
 
 Проект использует CIFAR-10 — официальный Python-архив с сайта [CIFAR](https://www.cs.toronto.edu/~kriz/cifar.html). Датасет содержит 60 000 цветных изображений 32×32 в 10 классах: 50 000 исходных train и 10 000 test. Pipeline выделяет из train 45 000 изображений для обучения и 5 000 для валидации. Изображения сохраняются в PNG, а pickle-конвертация выполняется только из официального raw-архива.
@@ -57,7 +60,9 @@ ccds
 
 ```bash
 make setup
-cp .env.example .env
+if [ ! -f .env ]; then
+  cp .env.example .env
+fi
 make s3-up
 make ingest
 make data
@@ -105,7 +110,9 @@ uv run python -m ai_project.upload_processed --version v1
 ### Запуск инфраструктуры
 
 ```bash
-cp .env.example .env
+if [ ! -f .env ]; then
+  cp .env.example .env
+fi
 make infra-up
 ```
 
@@ -196,6 +203,37 @@ make infra-down
 
 ## Serving
 
+Развёрнута CNN, выбранная в ДЗ №3 исключительно по validation loss:
+
+| Параметр | Значение |
+|---|---|
+| MLflow experiment | `cifar10-simple-cnn` |
+| Run | `cnn-lr0.003-bs64-seed42` |
+| MLflow run ID | `7ca979cd2def4f9a8cd72c3874a354c7` |
+| S3 модели | `s3://ai-project/models/cifar10-simple-cnn/cnn-lr0.003-bs64-seed42/` |
+| Версия данных | `processed/cifar10/v1` |
+| Triton model / version | `cifar_cnn` / `1` |
+| Исполнение | CPU, ONNX Runtime, один экземпляр |
+| API / интерактивная документация | `http://localhost:8080` / `http://localhost:8080/docs` |
+
+```mermaid
+flowchart LR
+    Client[PNG или JPEG] --> API[FastAPI :8080]
+    API --> Triton[Triton :8000, ONNX Runtime CPU]
+    Triton --> API
+    API --> Result[JSON: класс и 10 вероятностей]
+    S3[(RustFS :9000)] -->|stats.json и классы| API
+    S3 -->|model.pt и config.yaml| Export[Экспорт в ONNX]
+    Export --> Repository[model_repository]
+    Repository -->|read-only volume| Triton
+```
+
+[Пошаговая инструкция HW4](docs/HW4_RUNBOOK.md) содержит полный порядок запуска,
+создание и восстановление копии S3-артефактов, критерии проверки, диагностику
+и порядок сдачи через PR. После восстановления выбранного запуска повторное
+обучение для serving не требуется. PostgreSQL и MLflow используются обучением;
+для экспорта и serving нужны RustFS, затем Triton и API.
+
 ### Подготовка артефактов
 
 Настройки ДЗ №4 находятся в `configs/serving.yaml`. После `make setup` и запуска
@@ -209,7 +247,9 @@ uv run --locked python -m ai_project.serving_artifacts configs/serving.yaml
 `config.yaml`. Он скачивает checkpoint, конфиг, метрики, manifest, JSON-аннотации
 train/val/test и `stats.json`, но пока не скачивает изображения. Для уже сохранённого
 S3 требуются артефакты запуска `cnn-lr0.003-bs64-seed42`; на пустом хранилище
-их необходимо предварительно восстановить или получить обучением по ДЗ №3.
+восстановите точную копию модели и processed-версии по
+[инструкции](docs/HW4_RUNBOOK.md#восстановление-на-пустом-s3).
+Клонирование Git не переносит Docker volumes или файлы из `data/`.
 
 Кэш расположен в `data/external/serving/`, разделяется по bucket и полному
 S3-prefix и не попадает в Git. При повторном запуске проверяются ETag, размер
@@ -241,8 +281,8 @@ uv run --locked python -m ai_project.export_model configs/serving.yaml
 через CPU ONNX Runtime для batch 1, 2, 8 и 64. Используются `rtol=0.0001` и
 `atol=0.00001` из YAML; несовпадение завершает команду ошибкой до замены файлов.
 На исходной выбранной CNN максимальная абсолютная ошибка составила примерно
-`1.91e-6`. Это проверка численной эквивалентности экспорта; полный test через
-HTTP будет проверяться отдельно.
+`1.91e-6`. Численная эквивалентность экспорта и полный test через HTTP
+проверены отдельно; результаты приведены ниже.
 
 Создаются локальные файлы, исключённые из Git:
 
@@ -256,8 +296,8 @@ model_repository/cifar_cnn/
 Шаблон `configs/triton/config.pbtxt.template` хранится в Git. Он задаёт ONNX Runtime,
 FP32, вход `[3, 32, 32]`, выход `[10]`, max batch 64, dynamic batching с ожиданием
 500 мкс и один CPU-экземпляр. Начинаем с одного экземпляра для небольшой CNN,
-чтобы не создавать лишнюю конкуренцию за CPU; фактическую производительность
-проверим нагрузочным тестом.
+чтобы не создавать лишнюю конкуренцию за CPU. Фактическая производительность
+этой конфигурации измерена в [нагрузочном тесте](reports/load_test.md).
 
 В `export_metadata.json` записываются SHA-256 checkpoint и ONNX, версии библиотек,
 результаты сравнения и Git-коммит/состояние рабочего дерева при экспорте.
@@ -296,7 +336,8 @@ Ready-эндпоинты возвращают HTTP 200 без тела. Реал
 CPU-экземпляр, max batch 64 и queue delay 500 мкс. Inference через HTTP для batch
 1, 8 и 64 совпал с PyTorch в допусках экспорта (максимальная абсолютная ошибка
 `1.91e-6`); порт gRPC принимает TCP-соединения, metrics возвращает HTTP 200
-со счётчиками inference. Это проверка Triton, а не полный test через будущую обёртку.
+со счётчиками inference. Полный test через обёртку проверен отдельным скриптом
+и приведён в разделе проверки HTTP-метрик.
 
 Для диагностики и остановки только сервера:
 
@@ -369,7 +410,7 @@ docker compose stop api triton
 для исходного test PNG нормализованный тензор побитово совпал с Dataset обучения.
 Пустой/некорректный файл дал 400, а при временной остановке Triton `/health` и
 `/predict` вернули 503 и восстановились после запуска сервера. Это smoke-проверка;
-проверка всех 10 000 test-изображений и нагрузочные измерения выполняются отдельно.
+результаты проверки всех 10 000 test-изображений и нагрузки приведены ниже.
 
 ### Эталон test loss: исправление усреднения
 
@@ -490,11 +531,13 @@ docker compose run -d --no-deps --name ai-project-verify-wrong-stats \
   -v "$(pwd)/data/external/serving/negative_stats.json:/app/negative_stats.json:ro" api
 # Дождитесь HTTP 200 от health диагностической обёртки.
 curl -f http://localhost:8081/health
+negative_exit=0
 uv run --locked python -m ai_project.verify_service configs/serving.yaml \
-  --api-url http://localhost:8081 --report reports/serving_metrics_wrong_stats.json
-# Ожидается exit code 1; остановите и удалите только диагностический контейнер.
+  --api-url http://localhost:8081 --report reports/serving_metrics_wrong_stats.json || negative_exit=$?
+# Остановите и удалите только диагностический контейнер, затем проверьте ожидаемый код 1.
 docker stop ai-project-verify-wrong-stats
 docker rm ai-project-verify-wrong-stats
+test "$negative_exit" -eq 1
 ```
 
 Время функционального прогона не является результатом нагрузочного теста.
