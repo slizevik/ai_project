@@ -86,8 +86,9 @@ verify:
   split: test
   annotation_file: annotations/test.json
   request_timeout_seconds: 30
-  # Absolute tolerances; validate and justify them against actual ONNX measurements.
-  # A loss-definition mismatch in historical metrics must be diagnosed separately.
+  # Absolute tolerances: ONNX logits differed by <=1.91e-6; 1/N accuracy is 1e-4.
+  # Check image-mean loss against the SHA-bound CPU reference and historical
+  # batch-mean loss directly against the unmodified S3 metrics (see README).
   tolerances:
     loss: 0.0001
     accuracy: 0.0001
