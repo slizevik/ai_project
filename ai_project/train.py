@@ -12,15 +12,15 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import mlflow
-import numpy as np
 import torch
 import typer
 import yaml  # type: ignore
-from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
+from sklearn.metrics import confusion_matrix
 from torch import nn
 from torch.optim import Adam
 
 from ai_project.config import DEFAULT_BUCKET
+from ai_project.evaluation import evaluate_classifier
 from ai_project.modeling.networks import build_model
 from ai_project.processed_data import load_processed_version
 from ai_project.s3 import create_s3_client, object_exists
@@ -53,25 +53,13 @@ def _evaluate(
     criterion: nn.Module,
     collect_predictions: bool = False,
 ) -> tuple[float, float, float, list[int], list[int]]:
-    model.eval()
-    losses: list[float] = []
-    targets: list[int] = []
-    predictions: list[int] = []
-    with torch.no_grad():
-        for inputs, labels in loader:
-            outputs = model(inputs)
-            losses.append(float(criterion(outputs, labels).item()))
-            predicted = outputs.argmax(dim=1)
-            targets.extend(labels.tolist())
-            predictions.extend(predicted.tolist())
-    accuracy = float(accuracy_score(targets, predictions))
-    macro_f1 = float(f1_score(targets, predictions, average="macro", zero_division=0))
+    result = evaluate_classifier(model, loader, criterion)
     return (
-        float(np.mean(losses)),
-        accuracy,
-        macro_f1,
-        targets if collect_predictions else [],
-        predictions if collect_predictions else [],
+        result.loss,
+        result.accuracy,
+        result.macro_f1,
+        result.targets if collect_predictions else [],
+        result.predictions if collect_predictions else [],
     )
 
 

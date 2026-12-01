@@ -72,6 +72,16 @@ api:
     layout: CHW
     # No literal mean/std: load them from stats_file of the selected dataset version.
 
+reference:
+  # Reuse local HW2 PNGs only if all test hashes match the selected annotation file.
+  local_image_root: data/interim
+  download_workers: 16
+  report_file: reports/test_reference.json
+  reproduction_tolerances:
+    loss: 0.00001
+    accuracy: 0.000000000001
+    macro_f1: 0.000000000001
+
 verify:
   split: test
   annotation_file: annotations/test.json

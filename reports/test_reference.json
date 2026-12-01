@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "source": {
+    "bucket": "ai-project",
+    "model_prefix": "models/cifar10-simple-cnn/cnn-lr0.003-bs64-seed42",
+    "data_version": "processed/cifar10/v1",
+    "checkpoint_sha256": "645b3c995036eb07eb7e229d3dbc38af86d8b22a70470dba8bd39ac87436ac17",
+    "metrics_sha256": "d74e39a66523d2b64efe1c216fd307d2259d5a6c88f2009c141e1f10395a35ed",
+    "stats_sha256": "f73404303c229380dfe33905886d3870da82cfb63b11448ab1a0708b251769da",
+    "test_annotations_sha256": "d3cbf3d8ca226d9bc69c31d8079d6984b44d567c7b15567069ad8605b9e836f2"
+  },
+  "reference_git_commit": "ebca6fa48305bcafcd0c8465b0e99d964b60caa0",
+  "reference_worktree_dirty": true,
+  "torch_version": "2.7.1+cpu",
+  "original_training_metrics": {
+    "best_epoch": 5,
+    "val_loss": 1.5482406042799164,
+    "val_accuracy": 0.439,
+    "val_macro_f1": 0.43039787371837174,
+    "test_loss": 1.5286316613482822,
+    "test_accuracy": 0.4385,
+    "test_macro_f1": 0.4294955878774297,
+    "training_seconds": 64.58478826400005,
+    "git_commit": "unknown",
+    "data_version": "processed/cifar10/v1",
+    "seed": 42
+  },
+  "reproduced_legacy_test_metrics": {
+    "test_loss": 1.5286316613482822,
+    "test_accuracy": 0.4385,
+    "test_macro_f1": 0.4294955878774297
+  },
+  "corrected_test_metrics": {
+    "test_loss": 1.5290781719207764,
+    "test_accuracy": 0.4385,
+    "test_macro_f1": 0.4294955878774297
+  },
+  "legacy_reproduction_differences": {
+    "test_loss": 0.0,
+    "test_accuracy": 0.0,
+    "test_macro_f1": 0.0
+  },
+  "legacy_reproduction_tolerances": {
+    "loss": 1e-05,
+    "accuracy": 1e-12,
+    "macro_f1": 1e-12
+  },
+  "legacy_reproduction_passed": true,
+  "test_sample_count": 10000,
+  "batch_size": 64,
+  "num_batches": 157,
+  "last_batch_size": 16,
+  "loss_definition": "mean cross-entropy over every test image",
+  "legacy_loss_definition": "unweighted mean of per-batch mean cross-entropies"
+}
