@@ -1,4 +1,10 @@
-.PHONY: setup check s3-up s3-down ingest data infra-up experiments infra-down
+.PHONY: setup check s3-up s3-down ingest data infra-up experiments infra-down \
+	export serve-up verify load-test serve-down
+
+SERVING_CONFIG ?= configs/serving.yaml
+VERIFY_ARGS ?=
+LOAD_TEST_ARGS ?=
+export SERVING_CONFIG
 
 setup:
 	uv sync --locked --all-groups
@@ -35,3 +41,19 @@ experiments:
 
 infra-down:
 	docker compose down
+
+export:
+	uv run --locked python -m ai_project.export_model "$(SERVING_CONFIG)"
+
+serve-up:
+	docker compose build api
+	docker compose up -d --wait --wait-timeout 180 api
+
+verify:
+	uv run --locked python -m ai_project.verify_service "$(SERVING_CONFIG)" $(VERIFY_ARGS)
+
+load-test:
+	uv run --locked python -m ai_project.load_test "$(SERVING_CONFIG)" $(LOAD_TEST_ARGS)
+
+serve-down:
+	docker compose --profile serving --profile training stop

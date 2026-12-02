@@ -1,0 +1,7 @@
+name: "$model_name"
+backend: "onnxruntime"
+max_batch_size: $max_batch_size
+input [ { name: "$input_name" data_type: TYPE_FP32 dims: [ $input_dims ] } ]
+output [ { name: "$output_name" data_type: TYPE_FP32 dims: [ $num_classes ] } ]
+$dynamic_batching
+instance_group [ { count: $instance_count kind: KIND_CPU } ]

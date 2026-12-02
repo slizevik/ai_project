@@ -1,5 +1,6 @@
 # Data
 /data/
+/model_repository/
 
 # Mac OS-specific storage files
 .DS_Store

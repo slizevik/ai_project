@@ -9,5 +9,8 @@ repos:
     hooks:
       - id: mypy
         args: [--config-file=pyproject.toml]
-        additional_dependencies: [typer==0.27.3, types-PyYAML==6.0.12.20261113]
+        additional_dependencies:
+          - typer==0.27.3
+          - types-PyYAML==6.0.12.20261113
+          - fastapi==0.163.0
         pass_filenames: false
